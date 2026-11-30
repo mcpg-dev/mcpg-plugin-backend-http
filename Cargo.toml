@@ -1,6 +1,6 @@
 [package]
 name = "mcpg-plugin-backend-http"
-version = "0.2.4"
+version = "0.2.5"
 license = "Apache-2.0"
 edition = "2024"
 description = """
@@ -42,8 +42,8 @@ mcpg-expr            = { git = "https://github.com/mcpg-dev/mcpg-expr", tag = "v
 # `HostHandle` on `Self` and routes per-call observability through
 # it ALONGSIDE the existing internal `tracing::*` / `metrics::*`
 # calls; the coexistence is intentional.
-mcpg-plugin-sdk      = { git = "https://github.com/mcpg-dev/mcpg-plugin-sdk", tag = "v0.1.0-rc.23", version = "=0.1.0-rc.23", features = ["static-firstparty"] }
-mcpg-plugin-host     = { git = "https://github.com/mcpg-dev/mcpg-plugin-host", tag = "v0.1.0-rc.23", version = "=0.1.0-rc.23" }
+mcpg-plugin-sdk      = { git = "https://github.com/mcpg-dev/mcpg-plugin-sdk", tag = "v0.1.0-rc.25", version = "=0.1.0-rc.25", features = ["static-firstparty"] }
+mcpg-plugin-host     = { git = "https://github.com/mcpg-dev/mcpg-plugin-host", tag = "v0.1.0-rc.25", version = "=0.1.0-rc.25" }
 anyhow         = "1"
 async-trait    = "0.1"
 blake3         = "1"
