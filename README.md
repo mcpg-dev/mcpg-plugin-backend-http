@@ -121,8 +121,12 @@ operator-facing guard error. Redirects are disabled.
 and `jsonParseError`). The effective `url` and `requestHeaders` sit
 alongside the binding's limits. The envelope is the caller's tool result,
 and a header or URL may hold a resolved secret or credential, so the `url`
-has no userinfo and every query value reads `[redacted]`, and
+shows the scheme and host and the names of the query parameters: the path and
+every query value read `[redacted]`. With an `@` behind the host, the whole
+address reads `[redacted]`. In the same way
 `requestHeaders` lists the header names with every value `[redacted]`.
+A pipeline step that needs the path takes it from its own configuration, and
+not from the `url` of an earlier step.
 
 The `downstreamError` slot holds the first classified failure, with the
 full list under `downstreamErrors`. Each error carries a stable `code`,

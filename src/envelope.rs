@@ -18,6 +18,7 @@ pub use mcpg_plugin_backend_net_core::retry::{
     DownstreamHttpError, parse_and_validate_json_response, transport_downstream_error,
     validate_expected_status_codes,
 };
+use mcpg_plugin_backend_net_core::shown::{redact_header_values, shown_url};
 
 use crate::types::{HttpCallMode, HttpRequestProfile, HttpResponseSummary};
 
@@ -84,12 +85,8 @@ pub fn build_envelope(
         serde_json::to_value(downstream_errors).expect("serializable"),
     );
 
-    let effective_url = mcpg_plugin_protocol::redact::redact_url_for_display(
-        display_url.unwrap_or(profile.url.as_str()),
-    );
-    let effective_headers = mcpg_plugin_protocol::redact::redact_header_values(
-        display_headers.unwrap_or(&profile.headers),
-    );
+    let effective_url = shown_url(display_url.unwrap_or(profile.url.as_str()));
+    let effective_headers = redact_header_values(display_headers.unwrap_or(&profile.headers));
     let family = serde_json::json!({
         "url": effective_url,
         "timeoutMs": profile.timeout.as_millis() as u64,

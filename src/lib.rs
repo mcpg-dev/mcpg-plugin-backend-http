@@ -527,7 +527,7 @@ impl BackendPlugin for HttpBackendPlugin {
 
         debug!(
             backend = %backend_name,
-            url = %parsed.url,
+            url = %mcpg_plugin_backend_net_core::shown::shown_url(&parsed.url),
             method = ?parsed.method,
             timeout_ms = parsed.timeout_ms,
             "registered HTTP binding profile"

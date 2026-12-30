@@ -37,7 +37,7 @@ use url::Url;
 
 use crate::exec;
 use crate::types::HttpBackendMethod;
-use mcpg_plugin_backend_net_core::runtime::NetworkProfileRuntime;
+use mcpg_plugin_backend_net_core::runtime::{NetworkProfileRuntime, log_failed_expression};
 
 /// Per-(binding, variable) completion config. Parsed on every call —
 /// the HTTP plugin holds no per-completion runtime state.
@@ -130,15 +130,18 @@ pub(crate) async fn run_http_completion(
     //    `path` (CEL-templated) onto the binding's base URL. We do not
     //    re-evaluate the binding URL's CEL — it's the per-binding base
     //    that completion is anchored to.
-    let path_dv =
-        DynamicValue::<String>::parse(&cfg.path).map_err(|e| BackendError::InvalidSpec {
-            message: format!("variable_completions.config.path expression: {e}"),
-        })?;
-    let resolved_path = path_dv
-        .resolve(&expr_ctx)
-        .map_err(|e| BackendError::InvalidSpec {
-            message: format!("variable_completions.config.path evaluation: {e}"),
-        })?;
+    let resolve = |field: &str, source: &str| {
+        DynamicValue::<String>::parse(source)
+            .map_err(|_| anyhow::anyhow!("it is not a valid expression"))
+            .and_then(|value| value.resolve(&expr_ctx))
+            .map_err(|e| {
+                log_failed_expression(&expr_ctx.tool_name, backend_name, field, &e);
+                BackendError::InvalidSpec {
+                    message: format!("variable_completions.config.{field}: {e}"),
+                }
+            })
+    };
+    let resolved_path = resolve("path", &cfg.path)?;
     let base_url = Url::parse(&runtime.profile().url).map_err(|e| BackendError::Transport {
         message: format!("HTTP binding base URL is not parseable: {e}"),
     })?;
@@ -149,15 +152,7 @@ pub(crate) async fn run_http_completion(
     //    call path.
     let mut resolved_query: Vec<(String, String)> = Vec::with_capacity(cfg.query_params.len());
     for (k, v) in &cfg.query_params {
-        let dv = DynamicValue::<String>::parse(v).map_err(|e| BackendError::InvalidSpec {
-            message: format!("variable_completions.config.query_params['{k}'] expression: {e}"),
-        })?;
-        let value = dv
-            .resolve(&expr_ctx)
-            .map_err(|e| BackendError::InvalidSpec {
-                message: format!("variable_completions.config.query_params['{k}'] evaluation: {e}"),
-            })?;
-        resolved_query.push((k.clone(), value));
+        resolved_query.push((k.clone(), resolve(&format!("query_params['{k}']"), v)?));
     }
     if !resolved_query.is_empty() {
         let mut pairs = request_url.query_pairs_mut();
@@ -169,15 +164,7 @@ pub(crate) async fn run_http_completion(
 
     let mut resolved_headers: Vec<(String, String)> = Vec::with_capacity(cfg.headers.len());
     for (name, expr_src) in &cfg.headers {
-        let dv =
-            DynamicValue::<String>::parse(expr_src).map_err(|e| BackendError::InvalidSpec {
-                message: format!("variable_completions.config.headers['{name}'] expression: {e}"),
-            })?;
-        let value = dv
-            .resolve(&expr_ctx)
-            .map_err(|e| BackendError::InvalidSpec {
-                message: format!("variable_completions.config.headers['{name}'] evaluation: {e}"),
-            })?;
+        let value = resolve(&format!("headers['{name}']"), expr_src)?;
         mcpg_expr::validate_header_value(name, &value).map_err(|e| BackendError::InvalidSpec {
             message: format!("completion header '{name}': {e}"),
         })?;
@@ -187,14 +174,7 @@ pub(crate) async fn run_http_completion(
     // 5. Resolve the body template for POST.
     let body: Option<Value> = match (cfg.method, cfg.body_template.as_deref()) {
         (HttpBackendMethod::Post, Some(src)) => {
-            let dv = DynamicValue::<String>::parse(src).map_err(|e| BackendError::InvalidSpec {
-                message: format!("variable_completions.config.body_template expression: {e}"),
-            })?;
-            let rendered = dv
-                .resolve(&expr_ctx)
-                .map_err(|e| BackendError::InvalidSpec {
-                    message: format!("variable_completions.config.body_template evaluation: {e}"),
-                })?;
+            let rendered = resolve("body_template", src)?;
             let parsed: Value =
                 serde_json::from_str(&rendered).map_err(|e| BackendError::InvalidSpec {
                     message: format!("body_template did not render to valid JSON: {e}"),
@@ -232,7 +212,7 @@ pub(crate) async fn run_http_completion(
         req = req.json(body_value);
     }
     let resp = req.send().await.map_err(|e| BackendError::Transport {
-        message: format!("HTTP completion request failed: {e}"),
+        message: format!("HTTP completion request failed: {}", e.without_url()),
     })?;
     let status = resp.status();
     if !status.is_success() {
@@ -299,7 +279,7 @@ fn resolve_completion_url(base_url: &Url, resolved_path: &str) -> Result<Url, Ba
     let request_url = base_url
         .join(resolved_path)
         .map_err(|e| BackendError::InvalidSpec {
-            message: format!("joining completion path '{resolved_path}' onto base URL: {e}"),
+            message: format!("joining the completion path onto the base URL: {e}"),
         })?;
     let same_origin = request_url.scheme() == base_url.scheme()
         && request_url.host_str() == base_url.host_str()
@@ -307,9 +287,9 @@ fn resolve_completion_url(base_url: &Url, resolved_path: &str) -> Result<Url, Ba
     if !same_origin {
         return Err(BackendError::InvalidSpec {
             message: format!(
-                "completion path '{resolved_path}' resolved to a different origin \
-                 ({}://{}) than the binding base; cross-origin completion targets are \
-                 refused (SSRF guard)",
+                "the completion path resolved to a different origin ({}://{}) than \
+                 the binding base; cross-origin completion targets are refused \
+                 (SSRF guard)",
                 request_url.scheme(),
                 request_url.host_str().unwrap_or("<none>"),
             ),
@@ -390,11 +370,12 @@ mod tests {
         // the classic cloud-metadata target — every join that changes the
         // origin must be refused.
         for p in [
-            "https://evil.example.net/x",
+            "https://evil.example.net/in-the-path",
             "//169.254.169.254/latest/meta-data/",
             "http://api.example.com/v1/suggest", // scheme downgrade
             "https://api.example.com:8443/v1/x", // port change
             "file:///etc/passwd",
+            "//[in-the-path",
         ] {
             let err = resolve_completion_url(&base, p)
                 .expect_err(&format!("off-origin path `{p}` must be rejected"));
@@ -402,6 +383,8 @@ mod tests {
                 matches!(err, BackendError::InvalidSpec { .. }),
                 "path `{p}` -> {err:?}"
             );
+            // The path is the result of an expression, so no text quotes it.
+            assert!(!err.to_string().contains("in-the-path"), "{err}");
         }
     }
 }
